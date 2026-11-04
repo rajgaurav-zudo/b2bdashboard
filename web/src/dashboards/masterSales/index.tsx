@@ -16,6 +16,20 @@ type Unit = "applications" | "unique";
 
 const pct = (n: number, of: number) => (of ? `${((100 * n) / of).toFixed(1)}%` : "—");
 
+/** The arrow between two stages. On an actual intake alone (no date range) the
+ *  stages are one cohort moving through, so the arrow carries the conversion:
+ *  red under 80%, amber to 89.9%, green from 90%. */
+function Arrow({ n, of, rate }: { n: number; of: number; rate: boolean }) {
+  if (!rate || !of) return <div className="ms-arrow" aria-hidden>→</div>;
+  const value = Math.round((1000 * n) / of) / 10;
+  const tone = value >= 90 ? "good" : value >= 80 ? "warn" : "bad";
+  return (
+    <div className="ms-arrow rate" title={`${value.toFixed(1)}% converted`}>
+      <span className={tone}>{value.toFixed(1)}%</span>→
+    </div>
+  );
+}
+
 /** Every application in the export, narrowed by the student's business area,
  *  region and team, by when each stage happened and by actual intake: Applied
  *  through Enrolled as a ladder, with Deposit beside it as the parallel stage.
@@ -50,8 +64,19 @@ export function MasterSales({ slug }: { slug: string }) {
   if (!data) return null;
 
   const { filters } = data;
-  const unit = filters.unit === "unique" ? "unique applicants (sales from CoE on)" : "applications";
+  const unit = filters.unit === "unique" ? "unique applicants (applications from CoE on)" : "applications";
   const offered = data.stages.find((s) => s.id === "offered")?.n ?? 0;
+  const { week, compare } = data;
+  const ly = (id: string) => compare?.n[id];
+  const intakeOnly = !(filters.from && filters.to) && Boolean(filters.intake_q.length || (filters.intake_from && filters.intake_to));
+  const lyIntake = compare?.intake_q.length ? quartersLabel(compare.intake_q)
+    : compare?.intake_from && compare.intake_to ? intakeLabel(compare.intake_from, compare.intake_to) : null;
+  const versus = compare ? (
+    <> Each figure is set against {compare.from && compare.to
+      ? <>{compare.week ? <>week {compare.week.week} of {compare.week.year}</> : <>the same dates last year</>},{" "}
+          <b>{rangeLabel(compare.from, compare.to)}</b>{lyIntake ? <>, on the <b>{lyIntake}</b> intake</> : null}</>
+      : <>the <b>{lyIntake}</b> intake, all time</>}.</>
+  ) : null;
 
   return (
     <>
@@ -60,10 +85,11 @@ export function MasterSales({ slug }: { slug: string }) {
       <Section
         title="Application pipeline"
         note={filters.from && filters.to
-          ? <>Each stage counts the {unit} whose date for that stage falls between{" "}
+          ? <>{week ? <><b>Week {week.week}, {week.year}</b> ({rangeLabel(week.starts, week.ends)}). </> : null}
+             Each stage counts the {unit} whose date for that stage falls between{" "}
              <b>{dayLabel(filters.from)}</b> and <b>{dayLabel(filters.to)}</b>, so the percentages
-             compare events in the window rather than one group moving through.</>
-          : <>All time: each stage counts every one of the {unit} that has ever reached it.</>}
+             compare events in the window rather than one group moving through.{versus}</>
+          : <>All time: each stage counts every one of the {unit} that has ever reached it.{versus}</>}
         aside={
           <Seg<Unit>
             value={filters.unit}
@@ -75,6 +101,7 @@ export function MasterSales({ slug }: { slug: string }) {
         <p className="ms-scope">
           <b>{n0(data.scope.applicants)}</b> unique applicants · <b>{n0(data.scope.applications)}</b> applications
           <span>{filters.from && filters.to ? " with any stage, deposit or deferral date in the range" : " ever"}, under these filters</span>
+          {compare ? <span> · last year <b>{n0(compare.scope.applicants)}</b> · <b>{n0(compare.scope.applications)}</b></span> : null}
         </p>
         <div className="ms-wrap">
           <div className="ms-ladder">
@@ -82,11 +109,11 @@ export function MasterSales({ slug }: { slug: string }) {
               const prev = data.stages[i - 1];
               return (
                 <Fragment key={stage.id}>
-                  {i > 0 ? <div className="ms-arrow" aria-hidden>→</div> : null}
+                  {prev ? <Arrow n={stage.n} of={prev.n} rate={intakeOnly} /> : null}
                   <div className="ms-card" title={stage.help}>
                     <div className="metric">{n0(stage.n)}</div>
                     <div className="nm">{stage.name}</div>
-                    <div className="def">{stage.help}</div>
+                    <Vs n={stage.n} ly={ly(stage.id)} />
                     <Split rows={[["Created", stage.n], ["Active", stage.active, "act"], ["Closed", stage.closed, "cls"]]} />
                     <div className="conv">
                       {prev ? <><b>{pct(stage.n, prev.n)}</b> of {prev.name}</> : <>Start of the pipeline</>}
@@ -98,13 +125,14 @@ export function MasterSales({ slug }: { slug: string }) {
           </div>
 
           <div className="ms-side">
-            <DepositCard deposit={data.deposit} offered={offered} />
+            <DepositCard deposit={data.deposit} offered={offered} ly={ly("deposit")} />
           </div>
         </div>
         <div className="ms-held">
           <div className="ms-card" title={data.daa.help}>
             <div className="metric">{n0(data.daa.n)}</div>
             <div className="nm">DAA · deferrals</div>
+            <Vs n={data.daa.n} ly={ly("daa")} />
             <div className="def">Deposits whose deferral was initiated{filters.from ? " in the range" : ""}, by Timestamp Deferral Initiated.</div>
             <Split rows={[["Initiated", data.daa.n], ["Awaiting approval", data.daa.awaiting, "daa"],
                           ["Approved", data.daa.approved, "act"], ["Closed", data.daa.closed, "cls"]]} />
@@ -112,6 +140,7 @@ export function MasterSales({ slug }: { slug: string }) {
           <div className="ms-card" title={data.pd.help}>
             <div className="metric">{n0(data.pd.n)}</div>
             <div className="nm">PD · part payments</div>
+            <Vs n={data.pd.n} ly={ly("pd")} />
             <div className="def">Deposits part paid{filters.from ? " in the range" : ""}, by the PartiallyPaid timestamp.</div>
             <Split rows={[["Part paid", data.pd.n], ["Still part paid", data.pd.active, "daa"],
                           ["Since paid in full", data.pd.paid, "act"], ["Closed", data.pd.closed, "cls"]]} />
@@ -127,8 +156,7 @@ export function MasterSales({ slug }: { slug: string }) {
           Deposits split as the YTD sheets do: <b>DAA</b> have a deferral awaiting approval
           (Deferred Initiated and Deferred Approved differ), <b>active</b> do not. In <b>unique
           applicants</b>, Applied and Offered count each student once; from CoE on, and for Deposit,
-          DAA and PD, a student’s applications for the same actual intake are one sale, and other
-          intakes are other sales.
+          DAA and PD, every application is already a sale, so those read the same in both views.
         </p>
       </Section>
 
@@ -145,7 +173,9 @@ export function MasterSales({ slug }: { slug: string }) {
 
 /** Deposit sits beside the ladder. Where its deposits sit now opens on click,
  *  so the card stays the height of the stage cards. */
-function DepositCard({ deposit, offered }: { deposit: MasterSalesOverview["deposit"]; offered: number }) {
+function DepositCard({ deposit, offered, ly }: {
+  deposit: MasterSalesOverview["deposit"]; offered: number; ly: number | undefined;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -157,7 +187,7 @@ function DepositCard({ deposit, offered }: { deposit: MasterSalesOverview["depos
            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(!open); } }}>
         <div className="metric">{n0(deposit.n)}</div>
         <div className="nm">{deposit.name}</div>
-        <div className="def">{deposit.help}. Parallel: paid at any stage from Offered on.</div>
+        <Vs n={deposit.n} ly={ly} />
         <Split rows={[["Created", deposit.n], ["Active", deposit.active, "act"],
                       ["DAA", deposit.daa, "daa"], ["Closed", deposit.closed, "cls"]]} />
         <div className="conv">
@@ -180,6 +210,20 @@ function DepositCard({ deposit, offered }: { deposit: MasterSalesOverview["depos
   );
 }
 
+/** The card's figure against last year's range: the count then, and the change. */
+function Vs({ n, ly }: { n: number; ly: number | undefined }) {
+  if (ly === undefined) return null;
+  const change = ly ? (100 * (n - ly)) / ly : null;
+  const dir = n > ly ? "up" : n < ly ? "down" : "";
+  return (
+    <div className="ms-vs">
+      <b>{n0(ly)}</b> last year
+      {change !== null ? <span className={dir}>{dir === "up" ? "▲" : dir === "down" ? "▼" : ""} {Math.abs(change).toFixed(1)}%</span>
+        : n ? <span className="up">new</span> : null}
+    </div>
+  );
+}
+
 /** A card's total, then how many of those are in each state now: for a
  *  stage, still at it and open or closed lost. The class colours the dot. */
 function Split({ rows }: { rows: [label: string, n: number, cls?: "act" | "daa" | "cls"][] }) {
@@ -196,16 +240,17 @@ function Split({ rows }: { rows: [label: string, n: number, cls?: "act" | "daa" 
 
 type Menu = "area" | "region" | "team" | "when" | "intake" | "level";
 
-/** Presets anchored on the export's newest stage date, not the clock. */
-function presets(anchor: string): { id: string; label: string; from: string; to: string }[] {
+/** Presets anchored on the export's newest stage date, not the clock. This
+ *  week is the Edvoy week (Saturday to Friday) holding it, as the view reads it. */
+function presets(anchor: string, week: MasterSalesOverview["this_week"]): { id: string; label: string; from: string; to: string }[] {
   const a = new Date(parse(anchor));
   const y = a.getUTCFullYear();
   const m = a.getUTCMonth();
   const day = (yy: number, mm: number, dd: number) => iso(Date.UTC(yy, mm, dd));
   const back = (days: number) => iso(parse(anchor) - (days - 1) * 86_400_000);
-  const monday = iso(parse(anchor) - ((a.getUTCDay() + 6) % 7) * 86_400_000);
+  const saturday = week?.starts ?? iso(parse(anchor) - ((a.getUTCDay() + 1) % 7) * 86_400_000);
   return [
-    { id: "this_week", label: "This week", from: monday, to: anchor },
+    { id: "this_week", label: "This week", from: saturday, to: anchor },
     { id: "this_month", label: "This month", from: day(y, m, 1), to: anchor },
     { id: "last_month", label: "Last month", from: day(y, m - 1, 1), to: day(y, m, 0) },
     { id: "last_30", label: "Last 30 days", from: back(30), to: anchor },
@@ -247,11 +292,13 @@ function FilterBar({ overview, set }: { overview: MasterSalesOverview; set: SetP
     set({ regions: join(regions), teams: join(teams) });
   };
 
-  const ranges = presets(overview.anchor);
+  const ranges = presets(overview.anchor, overview.this_week);
+  const thisWeek = overview.this_week;
   const isRange = Boolean(filters.from && filters.to);
   const rangePresets: RangePreset[] = [
     ...ranges.map((r) => ({
-      id: r.id, label: r.label, sub: rangeLabel(r.from, r.to),
+      id: r.id, label: r.label,
+      sub: r.id === "this_week" && thisWeek ? `Week ${thisWeek.week} · ${rangeLabel(r.from, r.to)}` : rangeLabel(r.from, r.to),
       pressed: isRange && r.from === filters.from && r.to === filters.to,
     })),
     { id: "all", label: "All time", sub: "Ever reached", pressed: !isRange },

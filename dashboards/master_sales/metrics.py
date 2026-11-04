@@ -14,9 +14,16 @@ intake, how many reached each stage of the pipeline.
   * **Date range** reads the stage timestamps. With a range, a stage counts the
     applications whose date for *that* stage falls inside it: "Offered in
     October" is offers made in October, whenever the application was made.
-    The default range is this week (Monday to the anchor); `from=all` is all
-    time, where a stage counts everything that has ever reached it, including
-    the applications whose status says so without a date.
+    The default range is this week: the Edvoy week (Saturday to Friday, from
+    `store.weeks`) holding the anchor, to the anchor. `from=all` is all time,
+    where a stage counts everything that has ever reached it, including the
+    applications whose status says so without a date.
+  * **Last year.** Every range is set against last year's: a range inside one
+    week against the same week number last year (as far into it as the range
+    goes into its own), any other range against the same dates a year back.
+    A picked actual intake moves back a year with it (Sep 2026 against Sep
+    2025), and under all time a picked intake is compared with the year
+    before's on its own; all time with no intake has nothing to compare with.
   * **Course level** is Academic (the default), Language or all: the groups of
     Application Course Level the weekly summary uses. `level=language` and
     `level=all` pick the others; a level in neither group counts under all only.
@@ -26,8 +33,8 @@ intake, how many reached each stage of the pipeline.
   * **Applications or unique applicants.** The same filters counted two ways.
     In unique applicants (`unit=unique`; `students` is an old name for it),
     Applied and Offered count distinct students: one student with three offers
-    is one offer. From CoE on each sale counts: a student's applications for
-    the same actual intake are one sale, different intakes are different sales.
+    is one offer. From CoE on, and for Deposit, DAA and PD, every application
+    is already a sale, so those count the same in both.
   * **Scope** is the applications, and unique students, behind the page: those
     with any stage, deposit, part-payment or deferral date in the range (all
     rows under all time), under the other filters.
@@ -83,9 +90,6 @@ PD = {"id": "pd", "name": "PD", "date": "on_pd",
 # Every date a row can be counted by, for the scope headline.
 ALL_DATES = [s["date"] for s in STAGES] + ["on_deposit", "on_pd", "on_deferral_initiated", "on_deferral_approved"]
 
-# unique applicants: Applied and Offered count students, CoE on counts sales
-# (a student's applications for one actual intake are one sale)
-SALE_KEY = ("student_key || ':' || coalesce((intake_year * 100 + intake_month)::text, app_uid)")
 UNITS = {"applications": "applications", "unique": "unique", "students": "unique"}
 
 # filter param -> column. Order is the order of the hero's menus.
@@ -117,6 +121,10 @@ select count(*)                                                    as app_rows,
        count(*) filter (where deposit and on_deposit is null)      as undated_deposit
   from applications where load_id = %(load)s
 """
+
+
+WEEK_SQL = "select year, week, starts, ends from store.weeks where %(day)s between starts and ends"
+WEEK_NO_SQL = "select year, week, starts, ends from store.weeks where year = %(year)s and week = %(week)s"
 
 
 # --------------------------------------------------------------------------
@@ -167,7 +175,39 @@ def _quarters(raw: str | None) -> tuple[int, list[int]] | None:
     return years.pop(), sorted(q for _, q in found)
 
 
-def _filters(params: dict, anchor: date) -> dict:
+def _week(ctx: ViewContext, day: date) -> dict | None:
+    """The Edvoy week holding `day`, or None outside the years store.weeks covers."""
+    return ctx.one(WEEK_SQL, {"day": day})
+
+
+def _year_back(day: date) -> date:
+    # 29 Feb has no twin last year; the 28th stands in for it
+    return day.replace(year=day.year - 1, day=min(day.day, 28) if (day.month, day.day) == (2, 29) else day.day)
+
+
+def _last_year(ctx: ViewContext, start: date, end: date, week: dict | None) -> dict:
+    """The range to set this one against: inside one week, the same week number
+    last year as far into it as the range goes into its own; otherwise the same
+    dates a year back."""
+    if week:
+        twin = ctx.one(WEEK_NO_SQL, {"year": week["year"] - 1, "week": week["week"]})
+        if twin:
+            def at(day: date) -> date:
+                if day == week["starts"]:
+                    return twin["starts"]
+                if day == week["ends"]:
+                    return twin["ends"]
+                return min(twin["starts"] + (day - week["starts"]), twin["ends"])
+            return {"basis": "week", "week": _week_json(twin), "from": at(start), "to": at(end)}
+    return {"basis": "dates", "week": None, "from": _year_back(start), "to": _year_back(end)}
+
+
+def _week_json(week: dict) -> dict:
+    return {"year": week["year"], "week": week["week"],
+            "starts": week["starts"].isoformat(), "ends": week["ends"].isoformat()}
+
+
+def _filters(params: dict, anchor: date, this_week: dict | None) -> dict:
     unit = UNITS.get(params.get("unit") or "applications")
     if unit is None:
         raise ViewError(f"unit must be applications or unique, not '{params.get('unit')}'")
@@ -176,8 +216,10 @@ def _filters(params: dict, anchor: date) -> dict:
     if raw_from == "all" and not raw_to:
         start = end = None
     elif is_default:
-        # this week: Monday of the anchor's week to the anchor
-        start, end = anchor - timedelta(days=anchor.weekday()), anchor
+        # this week: the Edvoy week (Saturday to Friday) holding the anchor, to
+        # the anchor; past the years store.weeks covers, back to the Saturday
+        start = this_week["starts"] if this_week else anchor - timedelta(days=(anchor.weekday() - 5) % 7)
+        end = anchor
     else:
         start, end = _day(raw_from, "from"), _day(raw_to, "to")
         if start is None or end is None:
@@ -239,13 +281,12 @@ def _reached(f: dict, stage: dict) -> str:
 
 
 def _key(f: dict, stage: dict | None = None) -> str | None:
-    """What one counts: None for rows; in unique applicants the student up to
-    Offered and the sale (student + actual intake) from CoE on."""
-    if f["unit"] != "unique":
-        return None
-    if stage and stage.get("rank", 3) <= 2:
+    """What one counts: None for rows; in unique applicants the student at
+    Applied and Offered. From CoE on, and for Deposit, DAA and PD, each
+    application is a sale already, so they count rows in both units."""
+    if f["unit"] == "unique" and stage and stage.get("rank", 3) <= 2:
         return "student_key"
-    return SALE_KEY
+    return None
 
 
 def _count(f: dict, condition: str = "true", stage: dict | None = None) -> str:
@@ -265,9 +306,22 @@ def overview(ctx: ViewContext, params: dict) -> dict:
     anchor = (ctx.one(ANCHOR_SQL, {"load": load}) or {}).get("anchor")
     if anchor is None:
         raise ViewError("the loaded applications file has no stage dates")
-    f = _filters(params, anchor)
+    this_week = _week(ctx, anchor)
+    f = _filters(params, anchor, this_week)
     where, args = _where(f)
     base = {"load": load, "from": f["from"], "to": f["to"], **args}
+    # a range inside one Edvoy week carries its number
+    week = None
+    if f["from"]:
+        week = _week(ctx, f["from"])
+        if week and not week["starts"] <= f["to"] <= week["ends"]:
+            week = None
+    last_year = _last_year(ctx, f["from"], f["to"], week) if f["from"] else None
+    # last year's intake: the picked one a year earlier
+    ly_intake = (f["intake"][0] - 100, f["intake"][1] - 100) if f["intake"] else None
+    ly_quarters = (f["intake_q"][0] - 1, f["intake_q"][1]) if f["intake_q"] else None
+    if last_year is None and (ly_intake or ly_quarters):
+        last_year = {"basis": "intake", "week": None, "from": None, "to": None}
 
     def sits(stage: dict) -> str:
         return f"stage = {stage['rank']}"
@@ -295,10 +349,18 @@ def overview(ctx: ViewContext, params: dict) -> dict:
     in_range = (" or ".join(f"{d} between %(from)s and %(to)s" for d in ALL_DATES)) if f["from"] else "true"
     figures_sql.append(f"count(*) filter (where {in_range}) as scope_applications")
     figures_sql.append(f"count(distinct student_key) filter (where {in_range}) as scope_applicants")
-    counts = ctx.one(
-        "select " + ", ".join(figures_sql) + f" from applications where {where}",
-        base,
-    ) or {}
+    figures_query = "select " + ", ".join(figures_sql) + f" from applications where {where}"
+    counts = ctx.one(figures_query, base) or {}
+    # the same figures over last year's range, the totals only: active and
+    # closed are the state now, which last year's range has no other of
+    ly = None
+    if last_year:
+        ly_args = {**base, "from": last_year["from"], "to": last_year["to"]}
+        if ly_intake:
+            ly_args["intake_lo"], ly_args["intake_hi"] = ly_intake
+        if ly_quarters:
+            ly_args["intake_year"] = ly_quarters[0]
+        ly = ctx.one(figures_query, ly_args) or {}
 
     def figures(stage: dict, *states: str) -> dict:
         return {"id": stage["id"], "name": stage["name"], "help": stage["help"],
@@ -306,9 +368,8 @@ def overview(ctx: ViewContext, params: dict) -> dict:
                 **{state: counts.get(f"{stage['id']}_{state}", 0) for state in states or ("active",)},
                 "closed": counts.get(f"{stage['id']}_closed", 0)}
 
-    # Where the deposits sit now: by each deposit's furthest stage, or in
-    # unique applicants by the furthest stage among that sale's deposits.
-    key = _key(f, DEPOSIT) or "app_uid"
+    # Where the deposits sit now: by each deposit's furthest stage.
+    key = "app_uid"
     split_rows = ctx.rows(
         f"""select stage, count(*) as n
               from (select {key}, max(stage) as stage from applications
@@ -335,8 +396,25 @@ def overview(ctx: ViewContext, params: dict) -> dict:
         dims[param] = sorted(rows, key=lambda r: (r["name"] == UNASSIGNED, -r["n"], r["name"]))
     dims["areas"] = [r for r in dims["areas"] if r["name"] != UNASSIGNED]
 
+    compare = None
+    if last_year:
+        compare = {
+            "basis": last_year["basis"], "week": last_year["week"],
+            "from": last_year["from"].isoformat() if last_year["from"] else None,
+            "to": last_year["to"].isoformat() if last_year["to"] else None,
+            "intake_from": _ym(ly_intake[0]) if ly_intake else None,
+            "intake_to": _ym(ly_intake[1]) if ly_intake else None,
+            "intake_q": [f"{ly_quarters[0]}-Q{q}" for q in ly_quarters[1]] if ly_quarters else [],
+            "scope": {"applications": ly.get("scope_applications", 0),
+                      "applicants": ly.get("scope_applicants", 0)},
+            "n": {card["id"]: ly.get(card["id"], 0) for card in (*STAGES, DEPOSIT, DAA, PD)},
+        }
+
     return {
         "anchor": anchor.isoformat(),
+        "this_week": _week_json(this_week) if this_week else None,
+        "week": _week_json(week) if week else None,
+        "compare": compare,
         "filters": {
             "unit": f["unit"],
             "from": f["from"].isoformat() if f["from"] else None,
