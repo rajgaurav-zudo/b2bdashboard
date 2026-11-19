@@ -10,7 +10,8 @@ mockups).
   `dash_commission` schema.
 * Frontend: `web/src/dashboards/commission/`, registered as the `commission`
   overview.
-* Tests: `docker compose exec -e STORAGE_BACKEND=local api pytest /srv/dashboards/commission -q --import-mode=importlib -p no:cacheprovider`.
+* Tests: `make test`, or just this dashboard with
+  `PYTHONPATH=api DATABASE_URL=postgresql://b2b:b2b@localhost:5432/b2bdash STORAGE_BACKEND=local api/.venv/bin/python -m pytest dashboards/commission -q --import-mode=importlib -p no:cacheprovider`.
 
 ## Screens
 

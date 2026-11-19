@@ -15,8 +15,10 @@ test/build output is allowed. Preserve unrelated changes.
 - Do not perform account/auth operations or incur costs without explicit approval.
 - Never read or print secrets or copy customer data into reports. Use synthetic
   fixtures, isolated local tests, and mocked services where appropriate.
-- Do not run `make test`, start the API, or start the Docker stack without reviewing
-  and satisfying the approval requirements: these paths can access a database.
+- Do not run `make test`, `make up`, `make api`, or start the API any other way
+  without reviewing and satisfying the approval requirements: these paths can access
+  a database. The stack runs natively (Homebrew Postgres, `api/.venv`, Vite; see the
+  Makefile), not in Docker; there is no `docker compose` to exec into.
 - Complete safe independent checks and record untested areas when approval or
   dependencies are unavailable. Do not treat blocked checks as passing checks.
 
