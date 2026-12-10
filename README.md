@@ -26,16 +26,26 @@ retention and last-week sheets. It can also be written over a Google Sheet. See
 
 ## Running it
 
+Everything runs natively on macOS: Homebrew Postgres 16, Python 3.12 (via `uv`) and
+Node 20. There is no Docker or VM.
+
 ```bash
-make vm       # colima VM: 4 cpu / 8 GB / 60 GB   (once per boot)
-make up       # build and start db + api + web
+make setup    # once: installs Postgres 16, the API venv, web packages, the b2b role + database
+make up       # start api + web in the background (Postgres starts at login)
+make down     # stop api + web
 make test     # platform, report and dashboard tests, against the local database
 ```
 
 - App: http://localhost:5173
 - API docs: http://localhost:8000/docs
-- `make psql` for a shell, `make logs` to follow the API, `make reset` to wipe the volume.
+- `make api` / `make web` run one of them in the foreground instead.
+- `make psql` for a shell, `make logs` to follow the API, `make reset` to drop and recreate the database.
 - `make typecheck` runs `tsc` over the frontend.
+- The API always uses the local database: the Makefile sets `DATABASE_URL` itself, which
+  wins over anything in `.env`.
+
+`compose.yml` and the `Dockerfile` are still in the repo (the Dockerfile is the production
+image), but local development no longer uses them.
 
 ## Reading the numbers
 

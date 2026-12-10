@@ -701,10 +701,27 @@ export interface ModuleInfo {
  *  open, `closed` sit at it closed lost; the rest moved on. */
 export interface MasterSalesStage { id: string; name: string; help: string; n: number; active: number; closed: number }
 
+/** An Edvoy week: Saturday to Friday, numbered within the calendar year (store.weeks) */
+export interface EdvoyWeek { year: number; week: number; starts: string; ends: string }
+
 export interface MasterSalesOverview {
   anchor: string;
+  /** the Edvoy week holding the anchor */
+  this_week: EdvoyWeek | null;
+  /** the range's week, when the range lies inside one */
+  week: EdvoyWeek | null;
+  /** last year's range and intake, and its totals by card id. A range inside
+   *  one week compares with the same week number, any other with the same dates
+   *  a year back; a picked intake moves back a year. Under all time only a
+   *  picked intake compares (basis "intake", no dates); otherwise null. */
+  compare: {
+    basis: "week" | "dates" | "intake"; week: EdvoyWeek | null; from: string | null; to: string | null;
+    intake_from: string | null; intake_to: string | null; intake_q: string[];
+    scope: { applications: number; applicants: number };
+    n: Record<string, number>;
+  } | null;
   filters: {
-    /** unique: students up to Offered, sales (student + actual intake) from CoE on */
+    /** unique: distinct students at Applied and Offered; CoE on counts applications in both */
     unit: "applications" | "unique";
     from: string | null; to: string | null;
     /** true when the URL names no range and the view used this week */

@@ -6,7 +6,8 @@ its spec. Nothing it does can reach another dashboard.
 ## Layout
 
 ```
-compose.yml              db + api + web, run by colima
+Makefile                 runs db + api + web natively (Homebrew Postgres, api/.venv, Vite)
+compose.yml              the same stack in containers; no longer used locally
 sources/sources.yaml     the files the platform accepts, independent of any dashboard
 sources/context.md       shared value definitions: course levels, deposit states, intake period
 api/                     FastAPI service: registry, migrations, ingest, changelog, views
@@ -197,9 +198,11 @@ diffs get materially better** — it is picked up automatically by header matchi
 - **Sync ingest.** 227k rows takes ~5.5s end to end, inside one request. If uploads get
   bigger or concurrent, move `ingest()` behind a queue — the status column and changelog
   already model an async lifecycle.
-- **`WATCHFILES_FORCE_POLLING`** is set because colima's virtiofs mount does not emit
-  inotify events, so `--reload` misses edits without it. Vite needs the same treatment
-  (`server.watch.usePolling`).
+- **Native, not containers, for local work.** The stack used to run in docker compose
+  under colima, whose VM took ~9 GB of disk and 8 GB of RAM and whose virtiofs mount
+  forced file-watch polling. Running Postgres, uvicorn and Vite directly on the Mac
+  needs none of that; `compose.yml` keeps `WATCHFILES_FORCE_POLLING` for anyone who
+  goes back to it.
 - **Metrics recomputed per request, not cached.** At current volumes the query is faster
   than any invalidation scheme would be worth. If a dashboard grows past a second or two,
   materialise per-load aggregates keyed on `load_id` — they are immutable once written.
@@ -272,7 +275,7 @@ The API refuses to start with auth on and any of the client ID, the session
 secret or the domain list missing, or with an owner outside the domain -- looking protected while admitting everyone
 is the worst of the three states.
 
-Auth is off in local development (`AUTH_REQUIRED=false` in compose.yml) so the
+Auth is off in local development (`AUTH_REQUIRED=false` in the Makefile) so the
 stack runs without an account. The default in `config.py` is on, and the API
 prints a conspicuous line at boot when it is off. To try sign-in locally, set
 `GOOGLE_CLIENT_ID`, `AUTH_SESSION_SECRET` and `AUTH_REQUIRED=true` in `.env`,

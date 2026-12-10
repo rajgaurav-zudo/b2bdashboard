@@ -35,8 +35,9 @@ All of them apply together. Nothing picked in a menu is everything.
   October whatever month the application was made in. Stages are therefore
   events in the window, not a cohort, and a later stage can outnumber an earlier
   one. Presets are anchored on the export's newest stage date, not the clock.
-  The default is **this week**: Monday of the anchor's week to the anchor. **All
-  time** is a preset: a stage counts everything that has ever reached it.
+  The default is **this week**: the Edvoy week holding the anchor, from its
+  Saturday to the anchor. **All time** is a preset: a stage counts everything
+  that has ever reached it.
 * **Actual intake** on Actual Intake Year + Month, either quarters or a range.
   The menu lists last, this and next year ("this year" being the year of the
   export's newest date), each a full-year button above its four quarters. Any
@@ -55,10 +56,41 @@ All of them apply together. Nothing picked in a menu is everything.
 * **Applications / Unique applicants**: the same figures counted per application
   or uniquely. In unique applicants, Applied and Offered count distinct
   `Student Ref Id` (an application without one counts as its own student). From
-  CoE on, and for Deposit, DAA and PD, each **sale** counts: a student's
-  applications for the same actual intake (year + month) are one sale, and
-  applications for different intakes are different sales. So a student who
-  deposits for September 2026 and again for January 2027 is two deposits.
+  CoE on, and for Deposit, DAA and PD, every application is already a sale, so
+  those figures are the same in both views: only Applied and Offered differ.
+
+## Edvoy weeks
+
+Weeks run Saturday to Friday, numbered within the calendar year, and live in
+`store.weeks` (year, week, starts, ends) for 2020 to 2030 (core migration
+`007_weeks.sql`). Week 1 runs from 1 January to the first Friday, each Saturday
+starts the next week, and the last week ends on 31 December, so the first and
+last weeks of a year can be short. A range that lies inside one week shows that
+week's number above the cards ("Week 45, 2026"); this week always does. Past
+2030, this week falls back to the Saturday before the anchor, without a number.
+
+## Last year
+
+Every range is set against last year's, and each card shows last year's figure
+and the change:
+
+* A range inside one week compares with **the same week number last year**, as
+  far into that week as the range goes into its own: this week to Wednesday,
+  four days in, against last year's week to its fourth day. A range that starts
+  or ends on its week's first or last day keeps that end of the twin week.
+* Any other range compares with **the same dates a year back** (29 February
+  stands in as the 28th).
+* A picked **actual intake moves back a year** with it: Sep 2026 against Sep
+  2025, Q1 + Q3 2026 against Q1 + Q3 2025, a range of months against the same
+  months a year earlier. So this week on the Sep 2026 intake is set against
+  last year's week 45 on the Sep 2025 intake.
+* Under all time, a picked intake is compared with the year before's intake,
+  all time. All time with no intake has nothing to compare with.
+
+Only the totals are compared. Active, closed and the other splits are the
+export's state now, which last year's range has no other version of. The
+export is a snapshot: last year's figures are the applications whose dates
+fall in last year's range, as they stand in today's file.
 
 ## Scope
 
