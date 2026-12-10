@@ -22,8 +22,8 @@ compose.override.yml
 # Google service account key for the Sheets sync
 secrets/
 
-# Duplicate Introducers report (tools/run_duplicate_introducers.sh): real data, kept local
-data/Duplicate_Introducers_linked_apps*.xlsx
+# Spreadsheet reports and exports (e.g. tools/run_duplicate_introducers.sh): real data, kept local
+data/*.xlsx
 
 # pg_dump backups of the local database: real data, kept local
 data/backups/
